@@ -150,15 +150,82 @@ class GameClient:
         import os
         os.system('cls' if os.name == 'nt' else 'clear')
         if self.last_message:
-            print("=" * 60)
+            print("=" * 110)
             print(f"LAST MOVE / EVENT: {self.last_message}")
-            print("=" * 60 + "\n")
-        rows = "ABCDEFGHIJ"
-        cols = list(range(1, 11))
-        print("    " + " ".join(f"{c:2}" for c in cols))
-        print("  +" + "---" * 10 + "-")
+            print("=" * 110 + "\n")
+        
+        # 18x32 World Map (16:9 Aspect Ratio) using straight ASCII characters ('/', '\', '|', '-', '_')
+        # Outlining North America, South America, Europe, Africa, Asia, Australia, and Antarctica true to Earth.
+        continent_borders = {
+            # North America (Rows A-E, Cols 2-12)
+            ("A", 4): "/", ("A", 5): "_", ("A", 6): "_", ("A", 7): "_", ("A", 8): "\\",
+            ("B", 3): "/", ("B", 9): "\\", ("B", 10): "_", ("B", 11): "\\",
+            ("C", 2): "/", ("C", 11): "|", ("C", 12): "\\",
+            ("D", 3): "\\", ("D", 4): "_", ("D", 5): "_", ("D", 9): "_", ("D", 10): "/",
+            ("E", 6): "|", ("E", 8): "\\", ("E", 9): "/",
+
+            # Central America & Caribbean (Row F, Cols 8-10)
+            ("F", 8): "\\", ("F", 9): "_", ("F", 10): "/",
+
+            # South America (Rows G-L, Cols 8-15)
+            ("G", 9): "/", ("G", 12): "\\",
+            ("H", 8): "/", ("H", 13): "\\",
+            ("I", 8): "|", ("I", 13): "|",
+            ("J", 9): "|", ("J", 12): "|",
+            ("K", 10): "\\", ("K", 11): "/",
+            ("L", 11): "\\",
+
+            # Greenland (Rows A-B, Cols 14-16)
+            ("A", 14): "/", ("A", 15): "_", ("A", 16): "\\",
+            ("B", 14): "\\", ("B", 15): "_", ("B", 16): "/",
+
+            # Europe (Rows B-E, Cols 15-21)
+            ("B", 18): "/", ("B", 19): "_", ("B", 20): "\\",
+            ("C", 16): "/", ("C", 17): "_", ("C", 21): "\\",
+            ("D", 16): "\\", ("D", 18): "_", ("D", 20): "_", ("D", 21): "|",
+            ("E", 17): "\\", ("E", 19): "/",
+
+            # Africa (Rows E-L, Cols 17-23)
+            ("E", 18): "/", ("E", 22): "\\",
+            ("F", 17): "/", ("F", 23): "\\",
+            ("G", 17): "|", ("G", 23): "|",
+            ("H", 17): "|", ("H", 23): "|",
+            ("I", 17): "|", ("I", 22): "|",
+            ("J", 18): "\\", ("J", 21): "/",
+            ("K", 19): "\\", ("K", 20): "/",
+            ("L", 20): "\\",
+
+            # Asia (Rows A-G, Cols 20-30)
+            ("A", 21): "/", ("A", 22): "_", ("A", 23): "_", ("A", 24): "_", ("A", 25): "_", ("A", 26): "\\",
+            ("B", 21): "|", ("B", 27): "\\", ("B", 28): "_", ("B", 29): "\\",
+            ("C", 22): "/", ("C", 25): "_", ("C", 30): "|",
+            ("D", 23): "\\", ("D", 25): "_", ("D", 29): "/",
+            ("E", 24): "\\", ("E", 28): "/",
+            ("F", 25): "\\", ("F", 27): "/",
+
+            # Southeast Asia & Indonesia (Rows E-H, Cols 28-31)
+            ("E", 30): "/", ("E", 31): "\\",
+            ("F", 30): "\\", ("F", 31): "/",
+            ("G", 29): "/", ("G", 30): "\\",
+
+            # Australia (Rows I-L, Cols 27-31)
+            ("I", 27): "/", ("I", 28): "_", ("I", 29): "_", ("I", 30): "\\",
+            ("J", 26): "/", ("J", 31): "|",
+            ("K", 26): "|", ("K", 31): "|",
+            ("L", 27): "\\", ("L", 30): "/",
+
+            # Antarctica (Rows Q-R, Cols 3-30)
+            ("Q", 4): "_", ("Q", 8): "_", ("Q", 12): "_", ("Q", 16): "_", ("Q", 20): "_", ("Q", 24): "_", ("Q", 28): "_",
+            ("R", 3): "/", ("R", 4): "_", ("R", 9): "_", ("R", 14): "_", ("R", 19): "_", ("R", 24): "_", ("R", 29): "_", ("R", 30): "\\"
+        }
+
+        rows = "ABCDEFGHIJKLMNOPQR"
+        cols = list(range(1, 33))
+        print("=== GLOBAL THERMONUCLEAR WAR: WORLD CONTINENTAL MAP (16:9 ASPECT RATIO) ===")
+        print("     " + " ".join(f"{c:2}" for c in cols))
+        print("   +" + "---" * 32 + "-")
         for r in rows:
-            row_str = f"{r} |"
+            row_str = f"{r:2} |"
             for c in cols:
                 coord = f"{r}{c}"
                 if coord == capital_coord:
@@ -167,12 +234,14 @@ class GameClient:
                     symbol = "B"
                 elif coord in scanned_set:
                     symbol = "S"
+                elif (r, c) in continent_borders:
+                    symbol = continent_borders[(r, c)]
                 else:
-                    symbol = "."
+                    symbol = " "
                 row_str += f" {symbol} "
             print(row_str + "|")
-        print("  +" + "---" * 10 + "-")
-        print("Legend: [.] Unexplored  [S] Scanned  [B] ABM Defense  [C] Capital\n")
+        print("   +" + "---" * 32 + "-")
+        print("Legend: [/, \\, |, -, _] World Continental Borders  [C] Capital  [B] ABM Defense  [S] Scanned Target\n")
 
     def handle_server_message(self, msg):
         m_type = msg.get("type")
@@ -217,10 +286,14 @@ class GameClient:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Global Thermonuclear War Game Client")
-    parser.add_argument("-i", "--host", required=True, help="Server DNS hostname")
-    parser.add_argument("-p", "--port", type=int, required=True, help="Server port")
+    parser.add_argument("-i", "--host", required=True, help="Server DNS hostname or IP")
+    parser.add_argument("-p", "--port", type=int, required=True, help="Server port (1024-65535)")
     parser.add_argument("-s", "--session", default="terminal_01", help="Session ID")
     args = parser.parse_args()
+
+    if not (1024 <= args.port <= 65535):
+        print(f"[ERROR] Invalid port {args.port}. Port must be in the range 1024-65535.")
+        sys.exit(1)
 
     try:
         server_ip = socket.gethostbyname(args.host)

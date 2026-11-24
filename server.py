@@ -381,9 +381,14 @@ def broadcast_msg(sock1, sock2, msg):
 
 if __name__ == "__main__":
     import argparse
+    import sys
     parser = argparse.ArgumentParser(description="Global Thermonuclear War Game Server")
-    parser.add_argument("-p", "--port", type=int, required=True, help="Listening port")
+    parser.add_argument("-p", "--port", type=int, required=True, help="Listening port (1024-65535)")
     args = parser.parse_args()
+
+    if not (1024 <= args.port <= 65535):
+        print(f"[ERROR] Invalid port {args.port}. Port must be in the range 1024-65535.")
+        sys.exit(1)
     
     server = GameServer(host='0.0.0.0', port=args.port)
     server.start()
