@@ -20,7 +20,7 @@ class GameClient:
         self.my_turn = False
         self.role = None
         self.game_active = True
-        self.last_message = "Game initialized. Waiting for actions..."
+        self.last_messages = ["Game initialized. Waiting for actions..."]
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -149,9 +149,11 @@ class GameClient:
     def render_grid(self, scanned_set, builds_set, capital_coord):
         import os
         os.system('cls' if os.name == 'nt' else 'clear')
-        if self.last_message:
+        if self.last_messages:
             print("=" * 110)
-            print(f"LAST MOVE / EVENT: {self.last_message}")
+            print("LAST 5 MOVES / EVENTS:")
+            for m in self.last_messages[-5:]:
+                print(f"  - {m}")
             print("=" * 110 + "\n")
         
         # 18x32 World Map (16:9 Aspect Ratio) using straight ASCII characters ('/', '\', '|', '-', '_')
@@ -257,12 +259,14 @@ class GameClient:
             self.my_turn = False
             print("\n[WAIT] Opponent's turn. Please stand by...")
         elif m_type == "ILLEGAL_MOVE":
-            self.last_message = f"[ILLEGAL MOVE] {msg.get('reason')}"
-            print(f"\n{self.last_message}")
+            msg_str = f"[ILLEGAL MOVE] {msg.get('reason')}"
+            self.last_messages.append(msg_str)
+            print(f"\n{msg_str}")
             self.my_turn = True # Re-enable turn for retry
         elif m_type == "ALERT":
-            self.last_message = f"{msg.get('message')}"
-            print(f"\n*** ALERT *** {self.last_message}")
+            msg_str = f"{msg.get('message')}"
+            self.last_messages.append(msg_str)
+            print(f"\n*** ALERT *** {msg_str}")
         elif m_type == "STATE_UPDATE":
             print(f"\n[STATE UPDATE] Status: {msg.get('status')}")
             scanned = set(msg.get('scanned', []))
@@ -270,18 +274,22 @@ class GameClient:
             capital = msg.get('capital', 'A1')
             self.render_grid(scanned, builds, capital)
         elif m_type == "GAME_OVER":
-            self.last_message = f"GAME OVER [{msg.get('result')}]: {msg.get('message')}"
-            print(f"\n=== {self.last_message} ===")
+            msg_str = f"GAME OVER [{msg.get('result')}]: {msg.get('message')}"
+            self.last_messages.append(msg_str)
+            print(f"\n=== {msg_str} ===")
             self.running = False
         elif m_type == "ERROR":
-            self.last_message = f"[SERVER ERROR] {msg.get('error_message')}"
-            print(f"\n{self.last_message}")
+            msg_str = f"[SERVER ERROR] {msg.get('error_message')}"
+            self.last_messages.append(msg_str)
+            print(f"\n{msg_str}")
         elif m_type == "DROPPED_PLAYER":
-            self.last_message = f"[WARNING] {msg.get('message')}"
-            print(f"\n{self.last_message}")
+            msg_str = f"[WARNING] {msg.get('message')}"
+            self.last_messages.append(msg_str)
+            print(f"\n{msg_str}")
         elif m_type == "RECONNECT_WAIT":
-            self.last_message = f"[RECONNECT] {msg.get('message')}"
-            print(f"\n{self.last_message}")
+            msg_str = f"[RECONNECT] {msg.get('message')}"
+            self.last_messages.append(msg_str)
+            print(f"\n{msg_str}")
 
 if __name__ == "__main__":
     import argparse
