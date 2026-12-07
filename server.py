@@ -66,6 +66,14 @@ class GameServer:
 
     def handle_accept(self, conn, addr):
         print(f"[*] Accepted connection from {addr}")
+        # Enable TCP keepalive to detect abrupt dead peers
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, 'TCP_KEEPIDLE'):
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 5)
+        if hasattr(socket, 'TCP_KEEPINTVL'):
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 2)
+        if hasattr(socket, 'TCP_KEEPCNT'):
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
         # Wait for CONNECT message to register player session
         self.sel.register(conn, selectors.EVENT_READ, data={"type": "unauthenticated", "buffer": b""})
 
@@ -116,23 +124,45 @@ class GameServer:
             print(f"[*] Received CONNECT from session: {session_id}")
             
             # Check if reconnecting dropped player
-            if session_id == self.player1_session and self.state == "PAUSED":
+            if session_id == self.player1_session:
+                if self.player1_sock and self.player1_sock != sock:
+                    try:
+                        self.sel.unregister(self.player1_sock)
+                        self.player1_sock.close()
+                    except Exception:
+                        pass
                 self.player1_sock = sock
                 self.sel.modify(sock, selectors.EVENT_READ, data={"type": "player", "role": "Player 1", "buffer": b""})
-                self.state = "IN_GAME"
-                print("[*] Player 1 reconnected!")
-                send_message(sock, {"type": "RECONNECT_WAIT", "timestamp": timestamp, "message": "Reconnected! Restoring game state..."})
-                self.broadcast_state()
-                self.resume_turn()
+                if self.state == "PAUSED":
+                    self.state = "IN_GAME"
+                    print("[*] Player 1 reconnected!")
+                    send_message(sock, {"type": "RECONNECT_WAIT", "timestamp": timestamp, "message": "Reconnected! Restoring game state..."})
+                    self.broadcast_state()
+                    self.resume_turn()
+                else:
+                    print("[*] Player 1 re-attached to active session.")
+                    send_message(sock, {"type": "RECONNECT_WAIT", "timestamp": timestamp, "message": "Reconnected! Restoring game state..."})
+                    self.broadcast_state()
                 return
-            elif session_id == self.player2_session and self.state == "PAUSED":
+            elif session_id == self.player2_session:
+                if self.player2_sock and self.player2_sock != sock:
+                    try:
+                        self.sel.unregister(self.player2_sock)
+                        self.player2_sock.close()
+                    except Exception:
+                        pass
                 self.player2_sock = sock
                 self.sel.modify(sock, selectors.EVENT_READ, data={"type": "player", "role": "Player 2", "buffer": b""})
-                self.state = "IN_GAME"
-                print("[*] Player 2 reconnected!")
-                send_message(sock, {"type": "RECONNECT_WAIT", "timestamp": timestamp, "message": "Reconnected! Restoring game state..."})
-                self.broadcast_state()
-                self.resume_turn()
+                if self.state == "PAUSED":
+                    self.state = "IN_GAME"
+                    print("[*] Player 2 reconnected!")
+                    send_message(sock, {"type": "RECONNECT_WAIT", "timestamp": timestamp, "message": "Reconnected! Restoring game state..."})
+                    self.broadcast_state()
+                    self.resume_turn()
+                else:
+                    print("[*] Player 2 re-attached to active session.")
+                    send_message(sock, {"type": "RECONNECT_WAIT", "timestamp": timestamp, "message": "Reconnected! Restoring game state..."})
+                    self.broadcast_state()
                 return
 
             # Normal lobby connection

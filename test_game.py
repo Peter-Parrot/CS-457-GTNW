@@ -88,12 +88,24 @@ def test_full_game_flow():
         "coordinate": "J10"
     })
 
-    # C1 and C2 should receive ALERT, STATE_UPDATE, GAME_OVER
-    # Let's read messages from c1 / c2
+    # Test abrupt disconnect and reconnection while game is running
+    # Simulate client 1 powering off abruptly without sending DISCONNECT packet (closing socket without DISCONNECT or abandoning socket)
+    c1.close()
+    time.sleep(0.5) # Give server time to register disconnect or handle reconnection request
+
+    # Client 1 reconnects with same session_id "terminal_01"
+    c1_new = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    c1_new.connect(('127.0.0.1', 5002))
+    send_msg(c1_new, {"type": "CONNECT", "timestamp": time.time(), "session_id": "terminal_01"})
+
+    reconnect_msg = recv_msg(c1_new)
+    assert reconnect_msg["type"] == "RECONNECT_WAIT", f"Expected RECONNECT_WAIT, got {reconnect_msg}"
+    print("Reconnection test after abrupt disconnect passed successfully!")
+
     print("Full game flow test steps executed successfully!")
 
     test_running = False
-    c1.close()
+    c1_new.close()
     c2.close()
 
 if __name__ == "__main__":

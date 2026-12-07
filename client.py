@@ -23,6 +23,9 @@ class GameClient:
         self.last_messages = ["Game initialized. Waiting for actions..."]
 
     def start(self):
+        import os
+        os.system('cls' if os.name == 'nt' else 'clear')
+
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             self.sock.connect((self.host, self.port))
