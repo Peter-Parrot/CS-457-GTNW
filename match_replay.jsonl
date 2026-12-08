@@ -1,0 +1,19 @@
+{"timestamp": 1796760463.3388019, "turn": 1, "defcon": 5, "event": "GAME_START", "player1_session": "player_1_terminal", "player2_session": "player_2_terminal", "factions": {"Player 1": "UNITED STATES (NORAD)", "Player 2": "SOVIET UNION (STRATEGIC ROCKET FORCES)"}}
+{"timestamp": 1796760463.3394072, "turn": 1, "defcon": 5, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ONLINE: GLOBAL THERMONUCLEAR WAR INITIATED. DEFCON 5."}
+{"timestamp": 1796760498.49063, "turn": 1, "defcon": 5, "event": "MOVE", "role": "Player 1", "action": "scan", "coordinate": "G20", "from_coordinate": null}
+{"timestamp": 1796760498.490866, "turn": 1, "defcon": 4, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ESCALATION: GLOBAL READINESS ELEVATED TO DEFCON 4!"}
+{"timestamp": 1796760498.491379, "turn": 1, "defcon": 4, "event": "ALERT", "scope": "PRIVATE", "role": "Player 1", "message": "RECON at G20 \u2014 Sector clear."}
+{"timestamp": 1796760498.491519, "turn": 1, "defcon": 4, "event": "ALERT", "scope": "PRIVATE", "role": "Player 2", "message": "NORAD INTEL: Foreign reconnaissance satellite passed over theater."}
+{"timestamp": 1796760550.999282, "turn": 2, "defcon": 4, "event": "MOVE", "role": "Player 2", "action": "deploy sub", "coordinate": "E15", "from_coordinate": null}
+{"timestamp": 1796760550.9995131, "turn": 2, "defcon": 2, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ESCALATION: GLOBAL READINESS ELEVATED TO DEFCON 2!"}
+{"timestamp": 1796760550.9997408, "turn": 2, "defcon": 2, "event": "ALERT", "scope": "PRIVATE", "role": "Player 2", "message": "SSBN SUBMARINE DEPLOYED silently at E15 (2 SLBMs aboard)."}
+{"timestamp": 1796760550.9998798, "turn": 2, "defcon": 2, "event": "ALERT", "scope": "PRIVATE", "role": "Player 1", "message": "SOSUS WARNING: Unidentified ballistic missile submarine departed port."}
+{"timestamp": 1796760587.4692879, "turn": 3, "defcon": 2, "event": "MOVE", "role": "Player 1", "action": "build abm", "coordinate": "D8", "from_coordinate": null}
+{"timestamp": 1796760587.469538, "turn": 3, "defcon": 2, "event": "ALERT", "scope": "PRIVATE", "role": "Player 1", "message": "ABM battery constructed at D8 (2 remaining)."}
+{"timestamp": 1796760587.470228, "turn": 3, "defcon": 2, "event": "ALERT", "scope": "PRIVATE", "role": "Player 2", "message": "INTEL: Enemy air-defense radar emissions detected on land."}
+{"timestamp": 1796760599.868788, "turn": 4, "defcon": 2, "event": "MOVE", "role": "Player 2", "action": "launch", "coordinate": "R10", "from_coordinate": null}
+{"timestamp": 1796760599.86899, "turn": 4, "defcon": 1, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ESCALATION: GLOBAL READINESS ELEVATED TO DEFCON 1!"}
+{"timestamp": 1796760599.869578, "turn": 4, "defcon": 1, "event": "ALERT", "scope": "PUBLIC", "message": "NORAD ALERT: ICBM LAUNCH DETECTED TOWARD R10! IMPACT IN 2 TURNS."}
+{"timestamp": 1796760645.3702168, "turn": 5, "defcon": 1, "event": "MOVE", "role": "Player 1", "action": "deploy sub", "coordinate": "O25", "from_coordinate": null}
+{"timestamp": 1796760645.3705118, "turn": 5, "defcon": 1, "event": "ALERT", "scope": "PRIVATE", "role": "Player 1", "message": "SSBN SUBMARINE DEPLOYED silently at O25 (2 SLBMs aboard)."}
+{"timestamp": 1796760645.370989, "turn": 5, "defcon": 1, "event": "ALERT", "scope": "PRIVATE", "role": "Player 2", "message": "SOSUS WARNING: Unidentified ballistic missile submarine departed port."}

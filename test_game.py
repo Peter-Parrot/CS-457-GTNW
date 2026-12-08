@@ -1,144 +1,154 @@
 import socket
-import selectors
 import json
 import struct
 import time
 import threading
 from server import GameServer
 
+
 def send_msg(sock, msg):
-    payload = json.dumps(msg).encode('utf-8')
-    header = struct.pack('>H', len(payload))
+    payload = json.dumps(msg).encode("utf-8")
+    header = struct.pack(">H", len(payload))
     sock.sendall(header + payload)
 
-def recv_msg(sock):
-    header = sock.recv(2)
+
+def recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            return None
+        buf += chunk
+    return buf
+
+
+def recv_msg(sock, timeout=2.0):
+    sock.settimeout(timeout)
+    header = recv_exact(sock, 2)
     if not header:
         return None
-    msg_len = struct.unpack('>H', header)[0]
-    payload = sock.recv(msg_len)
-    return json.loads(payload.decode('utf-8'))
+    msg_len = struct.unpack(">H", header)[0]
+    payload = recv_exact(sock, msg_len)
+    if not payload:
+        return None
+    return json.loads(payload.decode("utf-8"))
 
-test_running = True
-test_server = None
 
-def run_server_in_thread():
-    global test_server
-    test_server = GameServer('127.0.0.1', 5002)
-    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server_sock.bind(('127.0.0.1', 5002))
-    server_sock.listen()
-    server_sock.setblocking(False)
-    test_server.sel.register(server_sock, selectors.EVENT_READ, data=None)
-    
-    try:
-        while test_running:
-            events = test_server.sel.select(timeout=0.1)
-            for key, mask in events:
-                if key.data is None:
-                    conn, addr = key.fileobj.accept()
-                    conn.setblocking(False)
-                    test_server.handle_accept(conn, addr)
-                else:
-                    sock = key.fileobj
-                    try:
-                        test_server.handle_client_data(sock)
-                    except Exception:
-                        test_server.handle_disconnect(sock)
-    except Exception:
-        pass
-    finally:
-        test_server.sel.close()
+def recv_until_type(sock, target_type, timeout=2.0):
+    """Consume framed messages until target_type is seen or timeout expires."""
+    msgs = []
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        remaining = max(0.1, deadline - time.time())
+        try:
+            m = recv_msg(sock, timeout=remaining)
+        except socket.timeout:
+            break
+        if m is None:
+            break
+        msgs.append(m)
+        if m.get("type") == target_type:
+            break
+    return msgs
+
 
 def test_full_game_flow():
-    global test_running
-    t = threading.Thread(target=run_server_in_thread, daemon=True)
+    # Pick an available ephemeral port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tmp:
+        tmp.bind(("127.0.0.1", 0))
+        port = tmp.getsockname()[1]
+
+    test_server = GameServer("127.0.0.1", port, grace_period=5.0)
+    t = threading.Thread(target=test_server.start, daemon=True)
     t.start()
-    time.sleep(0.5)
+    time.sleep(0.3)
 
-    # Client 1 connects
-    c1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    c1.connect(('127.0.0.1', 5002))
-    send_msg(c1, {"type": "CONNECT", "timestamp": time.time(), "session_id": "terminal_01"})
-    msg1 = recv_msg(c1)
-    assert msg1["type"] == "LOBBY_WAIT"
+    c1 = None
+    c1_new = None
+    c2 = None
 
-    # Client 2 connects
-    c2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    c2.connect(('127.0.0.1', 5002))
-    send_msg(c2, {"type": "CONNECT", "timestamp": time.time(), "session_id": "terminal_02"})
-
-    # Both receive GAME_START
-    gs1 = recv_msg(c1)
-    gs2 = recv_msg(c2)
-    assert gs1["type"] == "GAME_START"
-    assert gs2["type"] == "GAME_START"
-
-    # After GAME_START, server sends YOUR_TURN to P1 and WAIT to P2, plus STATE_UPDATE
-    # Let's consume messages until we get YOUR_TURN on c1
-    c1_msg = recv_msg(c1) # YOUR_TURN or STATE_UPDATE
-    print(f"C1 message: {c1_msg}")
-
-    # Send move from Player 1 (launch at C26 - Player 2's capital)
-    send_msg(c1, {
-        "type": "MOVE",
-        "timestamp": time.time(),
-        "action": "launch",
-        "coordinate": "C26"
-    })
-
-    # Test abrupt disconnect and reconnection while game is running
-    # Simulate client 1 powering off abruptly without sending DISCONNECT packet (closing socket without DISCONNECT or abandoning socket)
-    c1.close()
-    time.sleep(0.5) # Give server time to register disconnect or handle reconnection request
-
-    # Client 1 reconnects with same session_id "terminal_01"
-    c1_new = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    c1_new.connect(('127.0.0.1', 5002))
-    send_msg(c1_new, {"type": "CONNECT", "timestamp": time.time(), "session_id": "terminal_01"})
-
-    reconnect_msg = recv_msg(c1_new)
-    assert reconnect_msg["type"] == "RECONNECT_WAIT", f"Expected RECONNECT_WAIT, got {reconnect_msg}"
-    print("Reconnection test after abrupt disconnect passed successfully!")
-
-    # Now verify the 2-turn missile impact and win condition.
-    # Player 1 launched at J10 on turn 1 (turns_remaining set to 2).
-    # End of turn 1 (P1's turn): turns_remaining becomes 1.
-    # Now it is Player 2's turn. Player 2 makes a move (e.g., scan A2).
-    send_msg(c2, {
-        "type": "MOVE",
-        "timestamp": time.time(),
-        "action": "scan",
-        "coordinate": "A2"
-    })
-
-    # End of turn 2 (P2's turn): turns_remaining becomes 0 -> Missile impacts J10 (Player 2 capital) -> Player 2 capital destroyed!
-    # Server sends ALERT, STATE_UPDATE, and GAME_OVER to both players.
-    messages_received = []
-    c1_new.settimeout(2.0)
     try:
-        while True:
-            m = recv_msg(c1_new)
-            if m:
-                messages_received.append(m)
-                if m.get("type") == "GAME_OVER":
-                    break
-            else:
-                break
-    except Exception:
-        pass
+        # 1. Client 1 connects
+        c1 = socket.create_connection(("127.0.0.1", port))
+        send_msg(c1, {"type": "CONNECT", "timestamp": time.time(), "session_id": "terminal_01"})
+        msg1 = recv_msg(c1)
+        assert msg1["type"] == "LOBBY_WAIT", f"Expected LOBBY_WAIT, got {msg1}"
 
-    game_over_msgs = [m for m in messages_received if m.get("type") == "GAME_OVER"]
-    assert len(game_over_msgs) > 0, "GAME_OVER message should be received after missile impact on turn 2"
-    assert game_over_msgs[0]["result"] == "Win", "Player 1 should win after destroying opponent capital"
-    print("2-turn missile delay and win condition test passed successfully!")
+        # 2. Client 2 connects -> game starts
+        c2 = socket.create_connection(("127.0.0.1", port))
+        send_msg(c2, {"type": "CONNECT", "timestamp": time.time(), "session_id": "terminal_02"})
 
-    print("Full game flow test steps executed successfully!")
+        c1_start = recv_until_type(c1, "YOUR_TURN")
+        c2_start = recv_until_type(c2, "WAIT")
+        assert [m["type"] for m in c1_start] == ["GAME_START", "STATE_UPDATE", "YOUR_TURN"], c1_start
+        assert [m["type"] for m in c2_start] == ["GAME_START", "STATE_UPDATE", "WAIT"], c2_start
+        print("[PASS] Lobby join and GAME_START handshake verified.")
 
-    test_running = False
-    c1_new.close()
-    c2.close()
+        # 3. Turn 1: Player 1 launches at C26 (Player 2's capital, 2-turn countdown)
+        send_msg(c1, {
+            "type": "MOVE",
+            "timestamp": time.time(),
+            "action": "launch",
+            "coordinate": "C26",
+        })
+        _ = recv_until_type(c1, "WAIT")
+        _ = recv_until_type(c2, "YOUR_TURN")
+
+        # 4. Abrupt disconnect of Player 1 (no DISCONNECT packet)
+        c1.close()
+        c1 = None
+        dp = recv_msg(c2)
+        assert dp["type"] == "DROPPED_PLAYER", f"Expected DROPPED_PLAYER, got {dp}"
+        assert test_server.state == "PAUSED"
+        assert test_server.player_status["Player 1"] == "TEMPORARILY_DISCONNECTED"
+        print("[PASS] Abrupt disconnect paused match and preserved state.")
+
+        # 5. Player 1 reconnects with same session_id -> receives STATE_RESUME
+        c1_new = socket.create_connection(("127.0.0.1", port))
+        send_msg(c1_new, {"type": "CONNECT", "timestamp": time.time(), "session_id": "terminal_01"})
+
+        reconnect_msgs = recv_until_type(c1_new, "WAIT")
+        assert reconnect_msgs[0]["type"] == "STATE_RESUME", f"Expected STATE_RESUME, got {reconnect_msgs}"
+        assert reconnect_msgs[0]["role"] == "Player 1"
+        _ = recv_until_type(c2, "YOUR_TURN")
+        print("[PASS] Stateful reconnection (STATE_RESUME) passed successfully!")
+
+        # 6. Turn 2: Player 2 makes a move (missile turns_remaining: 2 -> 1)
+        send_msg(c2, {
+            "type": "MOVE",
+            "timestamp": time.time(),
+            "action": "scan",
+            "coordinate": "A2",
+        })
+        _ = recv_until_type(c2, "WAIT")
+        _ = recv_until_type(c1_new, "YOUR_TURN")
+
+        # 7. Turn 3: Player 1 makes a move (missile turns_remaining: 1 -> 0 -> IMPACT on C26 -> GAME_OVER)
+        send_msg(c1_new, {
+            "type": "MOVE",
+            "timestamp": time.time(),
+            "action": "scan",
+            "coordinate": "B4",
+        })
+        p1_end = recv_until_type(c1_new, "GAME_OVER")
+        p2_end = recv_until_type(c2, "GAME_OVER")
+
+        p1_go = [m for m in p1_end if m.get("type") == "GAME_OVER"]
+        p2_go = [m for m in p2_end if m.get("type") == "GAME_OVER"]
+        assert len(p1_go) == 1 and p1_go[0]["result"] == "Win", f"Expected P1 Win, got {p1_end}"
+        assert len(p2_go) == 1 and p2_go[0]["result"] == "Loss", f"Expected P2 Loss, got {p2_end}"
+        print("[PASS] 2-turn missile delay and win condition test passed successfully!")
+        print("Full game flow test steps executed successfully!")
+    finally:
+        test_server._running = False
+        for s in (c1, c1_new, c2):
+            if s is not None:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+        t.join(timeout=2.0)
+
 
 if __name__ == "__main__":
     test_full_game_flow()

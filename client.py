@@ -1,119 +1,394 @@
 import socket
+import select
 import json
 import struct
 import time
 import sys
+import os
 import threading
+import argparse
+
+
+class Palette:
+    """ANSI color helper with clean --no-color fallback."""
+
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    DIM = "\033[90m"
+    GREEN = "\033[32m"
+    BRIGHT_GREEN = "\033[1;32m"
+    CYAN = "\033[36m"
+    BRIGHT_CYAN = "\033[1;36m"
+    BLUE = "\033[1;34m"
+    MAGENTA = "\033[1;35m"
+    YELLOW = "\033[33m"
+    BRIGHT_YELLOW = "\033[1;33m"
+    RED = "\033[31m"
+    BRIGHT_RED = "\033[1;91m"
+
+    def __init__(self, enabled=True):
+        self.enabled = enabled
+
+    def wrap(self, text, code):
+        if not self.enabled or not code:
+            return text
+        return f"{code}{text}{self.RESET}"
+
 
 def send_message(sock, msg_dict):
-    payload = json.dumps(msg_dict).encode('utf-8')
-    header = struct.pack('>H', len(payload))
+    payload = json.dumps(msg_dict).encode("utf-8")
+    header = struct.pack(">H", len(payload))
     sock.sendall(header + payload)
 
+
+def wopr_print(text, delay=0.012):
+    """Subtle WOPR teletype print effect for intro banners."""
+    for ch in text:
+        sys.stdout.write(ch)
+        sys.stdout.flush()
+        time.sleep(delay)
+    print()
+
+
+def coord_to_rc(coord):
+    return ord(coord[0]) - ord("A"), int(coord[1:]) - 1
+
+
+def compute_arc_coords(origin, target):
+    """Compute intermediate grid coordinates along a curved polar ballistic arc."""
+    rows = "ABCDEFGHIJKLMNOPQR"
+    try:
+        r0, c0 = coord_to_rc(origin)
+        r1, c1 = coord_to_rc(target)
+    except Exception:
+        return set()
+
+    steps = max(abs(r1 - r0), abs(c1 - c0))
+    if steps <= 1:
+        return set()
+
+    # Curve slightly northward (toward row 0) proportional to distance, like a NORAD polar trajectory
+    arc_height = min(3.5, max(1.0, steps * 0.18))
+    arc_points = set()
+    for i in range(1, steps):
+        t = i / steps
+        r = r0 + (r1 - r0) * t - arc_height * 4.0 * t * (1.0 - t)
+        c = c0 + (c1 - c0) * t
+        ri = max(0, min(17, int(round(r))))
+        ci = max(0, min(31, int(round(c))))
+        coord = f"{rows[ri]}{ci + 1}"
+        if coord != origin and coord != target:
+            arc_points.add(coord)
+    return arc_points
+
+
 class GameClient:
-    def __init__(self, host='127.0.0.1', port=5000, session_id='terminal_01'):
+    def __init__(self, host="127.0.0.1", port=5000, session_id=None, use_color=True):
         self.host = host
         self.port = port
-        self.session_id = session_id
+        self.session_id = session_id or f"terminal_{os.getpid()}"
+        self.pal = Palette(enabled=use_color)
         self.sock = None
         self.running = True
         self.my_turn = False
+        self.prompt_shown = False
         self.role = None
-        self.game_active = True
-        self.last_messages = ["Game initialized. Waiting for actions..."]
+        self.faction = "UNASSIGNED"
+        self.defcon = 5
+        self.scores = {"Player 1": 0, "Player 2": 0}
+        self.casualties = {"Player 1": 0.0, "Player 2": 0.0}
+        self.arsenal = {"icbm": 4, "slbm": 0, "abm": 3, "spoof": 2, "subs_remaining": 2}
+        self.turn_number = 1
+        self.subs = set()
+        self.sub_details = {}
+        self.craters = set()
+        self.secondary_targets = {}
+        self.incoming = []
+        self.trajectories = []
+        self.public_events = ["WOPR SYSTEM INITIALIZED. AWAITING ORDERS..."]
+        self.private_events = []
+        self.ui_lock = threading.Lock()
+
+    def _defcon_badge(self):
+        label = f"DEFCON {self.defcon}"
+        if self.defcon <= 1:
+            return self.pal.wrap(label, Palette.BRIGHT_RED)
+        if self.defcon <= 3:
+            return self.pal.wrap(label, Palette.BRIGHT_YELLOW)
+        return self.pal.wrap(label, Palette.BRIGHT_GREEN)
+
+    def _safe_send(self, msg_dict):
+        try:
+            send_message(self.sock, msg_dict)
+            return True
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as e:
+            print(f"\n[!] Failed to send message (connection lost): {e}")
+            self.running = False
+            return False
+
+    def _read_command_nonblocking(self):
+        """Read a line from stdin without blocking forever if game ends or pauses."""
+        if os.name == "nt":
+            return input().strip()
+
+        while self.running and self.my_turn:
+            ready, _, _ = select.select([sys.stdin], [], [], 0.2)
+            if ready:
+                line = sys.stdin.readline()
+                if line == "":
+                    raise EOFError
+                return line.strip()
+        return None
+
+    def _print_status_dossier(self):
+        with self.ui_lock:
+            print("\n" + self.pal.wrap("================ WOPR STRATEGIC DOSSIER ================", Palette.BRIGHT_CYAN))
+            print(f"FACTION: {self.faction} ({self.role}) | {self._defcon_badge()}")
+            print(
+                f"ARSENAL: ICBMs={self.arsenal.get('icbm', 0)} | SLBMs={self.arsenal.get('slbm', 0)} | "
+                f"ABMs={self.arsenal.get('abm', 0)} | Spoofs={self.arsenal.get('spoof', 0)} | "
+                f"Reserve Subs={self.arsenal.get('subs_remaining', 0)}"
+            )
+            print(
+                f"ESTIMATED CASUALTIES: US={self.casualties.get('Player 1', 0.0):.1f}M | "
+                f"USSR={self.casualties.get('Player 2', 0.0):.1f}M"
+            )
+            if self.sub_details:
+                sub_str = ", ".join(
+                    f"{c} ({info.get('slbms', 0)} SLBMs)" for c, info in sorted(self.sub_details.items())
+                )
+            else:
+                sub_str = "None"
+            print(f"ACTIVE SSBN SUBMARINES ({len(self.subs)}): {sub_str}")
+            if self.secondary_targets:
+                t_str = ", ".join(f"{c} ({n})" for c, n in sorted(self.secondary_targets.items()))
+                print(f"INTACT SECONDARY TARGETS: {t_str}")
+            else:
+                print("INTACT SECONDARY TARGETS: None remaining")
+            if self.incoming:
+                inc_str = ", ".join(
+                    f"{m['weapon']} {m.get('origin', '?')}->{m['target']} (ETA {m['turns_remaining']}t)"
+                    for m in self.incoming
+                )
+                print(self.pal.wrap(f"*** INCOMING RADAR TRACKS: {inc_str} ***", Palette.BRIGHT_RED))
+            else:
+                print("INCOMING RADAR TRACKS: Clear")
+            print(self.pal.wrap("========================================================", Palette.BRIGHT_CYAN))
+
+    def _print_turn_menu(self):
+        with self.ui_lock:
+            a = self.arsenal
+            print(f"\n--- {self.pal.wrap('YOUR TURN', Palette.BRIGHT_GREEN)} | {self.faction} | {self._defcon_badge()} ---")
+            print(
+                f"ARSENAL: ICBM[{a.get('icbm', 0)}]  SLBM[{a.get('slbm', 0)}]  "
+                f"ABM[{a.get('abm', 0)}]  SPOOF[{a.get('spoof', 0)}]  SUBS[{a.get('subs_remaining', 0)} in port]"
+            )
+            print("Available WOPR Strategic Commands:")
+            print("  1. scan <coord>              - Private satellite/sonar recon (reveals targets/heat)")
+            print("  2. build abm <coord>         - Deploy ABM interceptor on LAND (private placement)")
+            print("  3. deploy sub <coord>        - Deploy stealth SSBN sub in WATER (2 SLBMs aboard)")
+            print("  4. move sub <from> <to>      - Reposition sub in WATER (<=5 sectors, clears sonar lock)")
+            print("  5. launch <coord>            - Launch ICBM primary strike (2-turn flight time)")
+            print("  6. launch slbm <coord>       - Launch SLBM fast strike (1-turn, exposes sub position)")
+            print("  7. spoof <coord>             - Inject WOPR phantom radar track to bait opponent")
+            print("  8. status                    - View strategic dossier (targets, subs, incoming tracks)")
+            print("  9. standdown                 - Propose mutual de-escalation ('The Only Winning Move')")
+            print(" 10. quit                      - Forfeit & disconnect (use Ctrl+C for abrupt drop test)")
+            sys.stdout.write(self.pal.wrap("WOPR> ", Palette.BRIGHT_GREEN))
+            sys.stdout.flush()
 
     def start(self):
-        import os
-        os.system('cls' if os.name == 'nt' else 'clear')
+        os.system("cls" if os.name == "nt" else "clear")
+        wopr_print(self.pal.wrap("LOGON: JOSHUA", Palette.BRIGHT_GREEN), delay=0.01)
+        wopr_print(self.pal.wrap("GREETINGS PROFESSOR FALKEN. SHALL WE PLAY A GAME?", Palette.GREEN), delay=0.008)
+        wopr_print(self.pal.wrap(">> GLOBAL THERMONUCLEAR WAR <<\n", Palette.BRIGHT_CYAN), delay=0.008)
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             self.sock.connect((self.host, self.port))
-            print(f"[*] Connected to Game Server at {self.host}:{self.port}")
+            print(f"[*] Connected to WOPR Server at {self.host}:{self.port}")
+            print(f"[*] Session ID: {self.session_id} (reuse with '-s {self.session_id}' to reconnect)")
         except Exception as e:
             print(f"[!] Connection failed: {e}")
             return
 
-        # Send CONNECT message
-        timestamp = time.time()
-        send_message(self.sock, {
-            "type": "CONNECT",
-            "timestamp": timestamp,
-            "session_id": self.session_id
-        })
+        if not self._safe_send(
+            {
+                "type": "CONNECT",
+                "timestamp": time.time(),
+                "session_id": self.session_id,
+            }
+        ):
+            return
 
-        # Start background listener thread for receiving server messages
         listener_thread = threading.Thread(target=self.listen_server, daemon=True)
         listener_thread.start()
 
-        # Main CLI user input loop
         try:
             while self.running:
                 if self.my_turn:
-                    print("\n--- YOUR TURN ---")
-                    print("Available actions:")
-                    print("  1. scan <coordinate>      (e.g., scan B4)")
-                    print("  2. build abm <coordinate> (e.g., build abm C4)")
-                    print("  3. launch <coordinate>    (e.g., launch A1 or J10)")
-                    print("  4. quit                   (Disconnect)")
-                    
+                    if not self.prompt_shown:
+                        self._print_turn_menu()
+                        self.prompt_shown = True
+
                     try:
-                        cmd = input("Command> ").strip()
-                    except (KeyboardInterrupt, EOFError):
-                        cmd = "quit"
-
-                    if not cmd:
-                        continue
-
-                    if cmd.lower() == "quit":
-                        send_message(self.sock, {"type": "DISCONNECT", "timestamp": time.time()})
+                        cmd = self._read_command_nonblocking()
+                    except EOFError:
+                        print("\n[*] Terminal closed (abrupt disconnect). Game state preserved on server.")
                         self.running = False
                         break
 
+                    if cmd is None:
+                        self.prompt_shown = False
+                        continue
+
+                    if not cmd:
+                        sys.stdout.write(self.pal.wrap("WOPR> ", Palette.BRIGHT_GREEN))
+                        sys.stdout.flush()
+                        continue
+
+                    lower_cmd = cmd.lower()
+                    if lower_cmd == "quit":
+                        self._safe_send({"type": "DISCONNECT", "timestamp": time.time()})
+                        self.running = False
+                        break
+
+                    if lower_cmd == "status":
+                        self._print_status_dossier()
+                        sys.stdout.write(self.pal.wrap("WOPR> ", Palette.BRIGHT_GREEN))
+                        sys.stdout.flush()
+                        continue
+
+                    if lower_cmd == "standdown":
+                        if self._safe_send(
+                            {"type": "MOVE", "timestamp": time.time(), "action": "standdown", "coordinate": None}
+                        ):
+                            self.my_turn = False
+                            self.prompt_shown = False
+                        continue
+
                     parts = cmd.split(maxsplit=1)
                     action = parts[0].lower()
-                    
+
                     if action == "scan":
-                        coord = parts[1] if len(parts) > 1 else "A1"
-                        send_message(self.sock, {
-                            "type": "MOVE",
-                            "timestamp": time.time(),
-                            "action": "scan",
-                            "coordinate": coord
-                        })
-                        self.my_turn = False # Wait for turn handover
-                    elif action == "build":
-                        # expecting 'abm <coord>'
-                        subparts = parts[1].split(maxsplit=1) if len(parts) > 1 else []
-                        if len(subparts) == 2 and subparts[0].lower() == "abm":
-                            coord = subparts[1]
-                            send_message(self.sock, {
+                        if len(parts) < 2 or not parts[1].strip():
+                            print("[!] Invalid syntax. Use: scan <coordinate>")
+                            self.prompt_shown = False
+                            continue
+                        if self._safe_send(
+                            {
                                 "type": "MOVE",
                                 "timestamp": time.time(),
-                                "action": "build abm",
-                                "coordinate": coord
-                            })
+                                "action": "scan",
+                                "coordinate": parts[1].strip(),
+                            }
+                        ):
                             self.my_turn = False
+                            self.prompt_shown = False
+
+                    elif action == "spoof":
+                        if len(parts) < 2 or not parts[1].strip():
+                            print("[!] Invalid syntax. Use: spoof <coordinate>")
+                            self.prompt_shown = False
+                            continue
+                        if self._safe_send(
+                            {
+                                "type": "MOVE",
+                                "timestamp": time.time(),
+                                "action": "spoof",
+                                "coordinate": parts[1].strip(),
+                            }
+                        ):
+                            self.my_turn = False
+                            self.prompt_shown = False
+
+                    elif action == "build":
+                        subparts = parts[1].split(maxsplit=1) if len(parts) > 1 else []
+                        if len(subparts) == 2 and subparts[0].lower() == "abm":
+                            if self._safe_send(
+                                {
+                                    "type": "MOVE",
+                                    "timestamp": time.time(),
+                                    "action": "build abm",
+                                    "coordinate": subparts[1].strip(),
+                                }
+                            ):
+                                self.my_turn = False
+                                self.prompt_shown = False
                         else:
                             print("[!] Invalid syntax. Use: build abm <coordinate>")
+                            self.prompt_shown = False
+
+                    elif action == "deploy":
+                        subparts = parts[1].split(maxsplit=1) if len(parts) > 1 else []
+                        if len(subparts) == 2 and subparts[0].lower() == "sub":
+                            if self._safe_send(
+                                {
+                                    "type": "MOVE",
+                                    "timestamp": time.time(),
+                                    "action": "deploy sub",
+                                    "coordinate": subparts[1].strip(),
+                                }
+                            ):
+                                self.my_turn = False
+                                self.prompt_shown = False
+                        else:
+                            print("[!] Invalid syntax. Use: deploy sub <coordinate>")
+                            self.prompt_shown = False
+
+                    elif action == "move":
+                        subparts = parts[1].split() if len(parts) > 1 else []
+                        if len(subparts) == 3 and subparts[0].lower() == "sub":
+                            if self._safe_send(
+                                {
+                                    "type": "MOVE",
+                                    "timestamp": time.time(),
+                                    "action": "move sub",
+                                    "from_coordinate": subparts[1].strip(),
+                                    "coordinate": subparts[2].strip(),
+                                }
+                            ):
+                                self.my_turn = False
+                                self.prompt_shown = False
+                        else:
+                            print("[!] Invalid syntax. Use: move sub <from_coord> <to_coord>")
+                            self.prompt_shown = False
+
                     elif action == "launch":
-                        coord = parts[1] if len(parts) > 1 else "J10"
-                        send_message(self.sock, {
-                            "type": "MOVE",
-                            "timestamp": time.time(),
-                            "action": "launch",
-                            "coordinate": coord
-                        })
-                        self.my_turn = False
+                        if len(parts) < 2 or not parts[1].strip():
+                            print("[!] Invalid syntax. Use: launch <coord> OR launch slbm <coord>")
+                            self.prompt_shown = False
+                            continue
+                        subparts = parts[1].split(maxsplit=1)
+                        if len(subparts) == 2 and subparts[0].lower() == "slbm":
+                            move_action = "launch slbm"
+                            coord = subparts[1].strip()
+                        elif len(subparts) == 2 and subparts[0].lower() == "icbm":
+                            move_action = "launch"
+                            coord = subparts[1].strip()
+                        else:
+                            move_action = "launch"
+                            coord = parts[1].strip()
+
+                        if self._safe_send(
+                            {
+                                "type": "MOVE",
+                                "timestamp": time.time(),
+                                "action": move_action,
+                                "coordinate": coord,
+                            }
+                        ):
+                            self.my_turn = False
+                            self.prompt_shown = False
                     else:
-                        print("[!] Unknown action. Choose: scan, build abm, launch, quit")
+                        print("[!] Unknown command. Choose: scan, build abm, deploy sub, move sub, launch, launch slbm, spoof, status, standdown, quit")
+                        self.prompt_shown = False
                 else:
-                    # In waiting or lobby state, sleep briefly
-                    time.sleep(0.5)
-                    if not self.running:
-                        break
+                    self.prompt_shown = False
+                    time.sleep(0.1)
         except KeyboardInterrupt:
-            print("\n[*] Exiting client...")
+            print("\n[*] Abrupt disconnect (Ctrl+C). Closing socket without forfeiting...")
+            self.running = False
         finally:
             try:
                 self.sock.close()
@@ -126,180 +401,254 @@ class GameClient:
             while self.running:
                 chunk = self.sock.recv(4096)
                 if not chunk:
-                    print("\n[!] Connection closed by server.")
+                    if self.running:
+                        with self.ui_lock:
+                            print("\n[!] Connection closed by server.")
                     self.running = False
                     break
-                
+
                 buffer += chunk
                 while len(buffer) >= 2:
-                    msg_len = struct.unpack('>H', buffer[:2])[0]
+                    msg_len = struct.unpack(">H", buffer[:2])[0]
                     if len(buffer) < 2 + msg_len:
                         break
-                    
-                    packet = buffer[2:2 + msg_len]
-                    buffer = buffer[2 + msg_len:]
+
+                    packet = buffer[2 : 2 + msg_len]
+                    buffer = buffer[2 + msg_len :]
 
                     try:
-                        msg = json.loads(packet.decode('utf-8'))
+                        msg = json.loads(packet.decode("utf-8"))
                         self.handle_server_message(msg)
-                    except json.JSONDecodeError:
-                        print("[!] Error parsing incoming packet.")
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        with self.ui_lock:
+                            print("[!] Error parsing incoming packet.")
         except Exception as e:
             if self.running:
-                print(f"\n[!] Network error: {e}")
+                with self.ui_lock:
+                    print(f"\n[!] Network error: {e}")
             self.running = False
 
-    def render_grid(self, scanned_set, builds_set, capital_coord):
-        import os
-        os.system('cls' if os.name == 'nt' else 'clear')
-        if self.last_messages:
-            print("=" * 110)
-            print("LAST 5 MOVES / EVENTS:")
-            for m in self.last_messages[-5:]:
-                print(f"  - {m}")
-            print("=" * 110 + "\n")
-        
-        # 18x32 World Map (16:9 Aspect Ratio) using straight ASCII characters ('/', '\', '|', '-', '_')
-        # Outlining North America, South America, Europe, Africa, Asia, Australia, and Antarctica true to Earth.
-        continent_borders = {
-            # North America (Rows A-E, Cols 2-12)
-            ("A", 4): "/", ("A", 5): "_", ("A", 6): "_", ("A", 7): "_", ("A", 8): "\\",
-            ("B", 3): "/", ("B", 9): "\\", ("B", 10): "_", ("B", 11): "\\",
-            ("C", 2): "/", ("C", 11): "|", ("C", 12): "\\",
-            ("D", 3): "\\", ("D", 4): "_", ("D", 5): "_", ("D", 9): "_", ("D", 10): "/",
-            ("E", 6): "|", ("E", 8): "\\", ("E", 9): "/",
+    def render_grid(self, scanned_set, builds_set, capital_coord, status="", detections_set=None):
+        os.system("cls" if os.name == "nt" else "clear")
+        detections_set = detections_set or set()
+        incoming_coords = {m["target"] for m in self.incoming}
 
-            # Central America & Caribbean (Row F, Cols 8-10)
-            ("F", 8): "\\", ("F", 9): "_", ("F", 10): "/",
+        # Build missile trajectory arc overlays (incoming red arcs take precedence over outgoing yellow arcs)
+        incoming_arcs = set()
+        outgoing_arcs = set()
+        for tr in self.trajectories:
+            pts = compute_arc_coords(tr.get("origin", ""), tr.get("target", ""))
+            if tr.get("is_own"):
+                outgoing_arcs.update(pts)
+            else:
+                incoming_arcs.update(pts)
 
-            # South America (Rows G-L, Cols 8-15)
-            ("G", 9): "/", ("G", 12): "\\",
-            ("H", 8): "/", ("H", 13): "\\",
-            ("I", 8): "|", ("I", 13): "|",
-            ("J", 9): "|", ("J", 12): "|",
-            ("K", 10): "\\", ("K", 11): "/",
-            ("L", 11): "\\",
+        border_line = self.pal.wrap("=" * 112, Palette.DIM)
+        print(border_line)
+        print(
+            f"{self.pal.wrap('WOPR', Palette.BRIGHT_GREEN)} // {self.pal.wrap(self.faction, Palette.BRIGHT_CYAN)} "
+            f"({self.role or 'Unknown'}) | {self._defcon_badge()} | "
+            f"SCORES: US={self.scores.get('Player 1', 0)} USSR={self.scores.get('Player 2', 0)} | "
+            f"CASUALTIES: US={self.casualties.get('Player 1', 0.0):.1f}M USSR={self.casualties.get('Player 2', 0.0):.1f}M"
+        )
+        a = self.arsenal
+        print(
+            f"SESSION: {self.session_id} | STATUS: {status} | "
+            f"ICBM:{a.get('icbm', 0)} SLBM:{a.get('slbm', 0)} ABM:{a.get('abm', 0)} SPOOF:{a.get('spoof', 0)}"
+        )
 
-            # Greenland (Rows A-B, Cols 14-16)
-            ("A", 14): "/", ("A", 15): "_", ("A", 16): "\\",
-            ("B", 14): "\\", ("B", 15): "_", ("B", 16): "/",
+        print(self.pal.wrap("PUBLIC GLOBAL EVENTS (NORAD BROADCAST):", Palette.BRIGHT_CYAN))
+        for m in self.public_events[-3:]:
+            print(f"  {self.pal.wrap('[NORAD]', Palette.CYAN)} {m}")
 
-            # Europe (Rows B-E, Cols 15-21)
-            ("B", 18): "/", ("B", 19): "_", ("B", 20): "\\",
-            ("C", 16): "/", ("C", 17): "_", ("C", 21): "\\",
-            ("D", 16): "\\", ("D", 18): "_", ("D", 20): "_", ("D", 21): "|",
-            ("E", 17): "\\", ("E", 19): "/",
+        if self.private_events:
+            print(self.pal.wrap("PRIVATE INTEL / CLASSIFIED LOG:", Palette.BRIGHT_YELLOW))
+            for m in self.private_events[-3:]:
+                print(f"  {self.pal.wrap('[CLASSIFIED]', Palette.YELLOW)} {m}")
+        print(border_line + "\n")
 
-            # Africa (Rows E-L, Cols 17-23)
-            ("E", 18): "/", ("E", 22): "\\",
-            ("F", 17): "/", ("F", 23): "\\",
-            ("G", 17): "|", ("G", 23): "|",
-            ("H", 17): "|", ("H", 23): "|",
-            ("I", 17): "|", ("I", 22): "|",
-            ("J", 18): "\\", ("J", 21): "/",
-            ("K", 19): "\\", ("K", 20): "/",
-            ("L", 20): "\\",
-
-            # Asia (Rows A-G, Cols 20-30)
-            ("A", 21): "/", ("A", 22): "_", ("A", 23): "_", ("A", 24): "_", ("A", 25): "_", ("A", 26): "\\",
-            ("B", 21): "|", ("B", 27): "\\", ("B", 28): "_", ("B", 29): "\\",
-            ("C", 22): "/", ("C", 25): "_", ("C", 30): "|",
-            ("D", 23): "\\", ("D", 25): "_", ("D", 29): "/",
-            ("E", 24): "\\", ("E", 28): "/",
-            ("F", 25): "\\", ("F", 27): "/",
-
-            # Southeast Asia & Indonesia (Rows E-H, Cols 28-31)
-            ("E", 30): "/", ("E", 31): "\\",
-            ("F", 30): "\\", ("F", 31): "/",
-            ("G", 29): "/", ("G", 30): "\\",
-
-            # Australia (Rows I-L, Cols 27-31)
-            ("I", 27): "/", ("I", 28): "_", ("I", 29): "_", ("I", 30): "\\",
-            ("J", 26): "/", ("J", 31): "|",
-            ("K", 26): "|", ("K", 31): "|",
-            ("L", 27): "\\", ("L", 30): "/",
-
-            # Antarctica (Rows Q-R, Cols 3-30)
-            ("Q", 4): "_", ("Q", 8): "_", ("Q", 12): "_", ("Q", 16): "_", ("Q", 20): "_", ("Q", 24): "_", ("Q", 28): "_",
-            ("R", 3): "/", ("R", 4): "_", ("R", 9): "_", ("R", 14): "_", ("R", 19): "_", ("R", 24): "_", ("R", 29): "_", ("R", 30): "\\"
-        }
+        # 18x32 World Map (Rows A-R, Cols 1-32) true to continental silhouettes
+        world_map = [
+            "  ____   __  ___    _______     ",  # A: Arctic NA, Greenland, N. Russia
+            " /    \_/  \/   \  /       \__  ",  # B: Alaska/Canada, Greenland, Scandinavia/Siberia
+            "|           \___/ /           \ ",  # C: North America (P1 C6), Europe, Eurasia (P2 C26)
+            " \          /    |             |",  # D: US/Canada, Europe, Russia/East Asia
+            "  \   _____/     |\_       ___/ ",  # E: US/Mexico, Mediterranean, Middle East/China/Japan
+            "   \_/\          |  \__/\_/     ",  # F: Central America, N. Africa, Arabia, India, SE Asia
+            "       \_       /        | \_   ",  # G: Panama, W. Africa, Horn of Africa, India, SE Asia
+            "        /\__   |         /   \  ",  # H: N. South America, W/E Africa, Indonesia
+            "       |    \   \_      |       ",  # I: Brazil/Peru, Central Africa
+            "       |     |    |     |  ___  ",  # J: South America, Southern Africa, N. Australia
+            "        \    /    |    /  /   \ ",  # K: Andes/Brazil, Southern Africa, Australia
+            "         |  /      \__/  |     |",  # L: Argentina/Chile, Cape of Good Hope, Australia
+            "         | /              \___/ ",  # M: Patagonia, S. Australia
+            "         \/                     ",  # N: Tierra del Fuego
+            "                                ",  # O: Southern Ocean
+            "                                ",  # P: Southern Ocean
+            "   _____   _______   _______    ",  # Q: Antarctica
+            "  /     \_/       \_/       \   ",  # R: Antarctica
+        ]
 
         rows = "ABCDEFGHIJKLMNOPQR"
+        continent_borders = {
+            (rows[r_idx], c_idx + 1): ch
+            for r_idx, line in enumerate(world_map)
+            for c_idx, ch in enumerate(line)
+            if ch != " "
+        }
+
         cols = list(range(1, 33))
-        print("=== GLOBAL THERMONUCLEAR WAR: WORLD CONTINENTAL MAP (16:9 ASPECT RATIO) ===")
+        print(self.pal.wrap("=== WOPR TACTICAL DISPLAY: GLOBAL THERMONUCLEAR WAR ===", Palette.BRIGHT_GREEN))
         print("     " + " ".join(f"{c:2}" for c in cols))
         print("   +" + "---" * 32 + "-")
         for r in rows:
             row_str = f"{r:2} |"
             for c in cols:
                 coord = f"{r}{c}"
-                if coord == capital_coord:
-                    symbol = "C"
+                if coord in incoming_coords:
+                    cell = self.pal.wrap("!", Palette.BRIGHT_RED)
+                elif coord in self.craters:
+                    cell = self.pal.wrap("X", Palette.RED)
+                elif coord == capital_coord:
+                    cell = self.pal.wrap("C", Palette.BRIGHT_CYAN)
+                elif coord in self.secondary_targets:
+                    cell = self.pal.wrap("T", Palette.CYAN)
                 elif coord in builds_set:
-                    symbol = "B"
+                    cell = self.pal.wrap("B", Palette.BLUE)
+                elif coord in self.subs:
+                    cell = self.pal.wrap("U", Palette.MAGENTA)
+                elif coord in detections_set:
+                    cell = self.pal.wrap("E", Palette.BRIGHT_YELLOW)
+                elif coord in incoming_arcs:
+                    cell = self.pal.wrap("*", Palette.BRIGHT_RED)
+                elif coord in outgoing_arcs:
+                    cell = self.pal.wrap("*", Palette.YELLOW)
                 elif coord in scanned_set:
-                    symbol = "S"
+                    cell = self.pal.wrap("S", Palette.DIM)
                 elif (r, c) in continent_borders:
-                    symbol = continent_borders[(r, c)]
+                    cell = self.pal.wrap(continent_borders[(r, c)], Palette.GREEN)
                 else:
-                    symbol = " "
-                row_str += f" {symbol} "
+                    cell = " "
+                row_str += f" {cell} "
             print(row_str + "|")
         print("   +" + "---" * 32 + "-")
-        print("Legend: [/, \\, |, -, _] World Continental Borders  [C] Capital  [B] ABM Defense  [S] Scanned Target\n")
+        legend = (
+            f"Legend: {self.pal.wrap('[C]', Palette.BRIGHT_CYAN)} Capital  "
+            f"{self.pal.wrap('[T]', Palette.CYAN)} Target  "
+            f"{self.pal.wrap('[B]', Palette.BLUE)} ABM  "
+            f"{self.pal.wrap('[U]', Palette.MAGENTA)} Sub  "
+            f"{self.pal.wrap('[S]', Palette.DIM)} Clear  "
+            f"{self.pal.wrap('[E]', Palette.BRIGHT_YELLOW)} Enemy/Heat  "
+            f"{self.pal.wrap('[*]', Palette.YELLOW)} Arc  "
+            f"{self.pal.wrap('[!]', Palette.BRIGHT_RED)} Incoming  "
+            f"{self.pal.wrap('[X]', Palette.RED)} Crater"
+        )
+        print(legend + "\n")
 
     def handle_server_message(self, msg):
         m_type = msg.get("type")
-        
-        if m_type == "LOBBY_WAIT":
-            print(f"\n[LOBBY] {msg.get('message')}")
-        elif m_type == "GAME_START":
-            self.role = msg.get("role")
-            print(f"\n[GAME START] Assigned Role: {self.role}")
-        elif m_type == "YOUR_TURN":
-            self.my_turn = True
-        elif m_type == "WAIT":
-            self.my_turn = False
-            print("\n[WAIT] Opponent's turn. Please stand by...")
-        elif m_type == "ILLEGAL_MOVE":
-            msg_str = f"[ILLEGAL MOVE] {msg.get('reason')}"
-            self.last_messages.append(msg_str)
-            print(f"\n{msg_str}")
-            self.my_turn = True # Re-enable turn for retry
-        elif m_type == "ALERT":
-            msg_str = f"{msg.get('message')}"
-            self.last_messages.append(msg_str)
-            print(f"\n*** ALERT *** {msg_str}")
-        elif m_type == "STATE_UPDATE":
-            print(f"\n[STATE UPDATE] Status: {msg.get('status')}")
-            scanned = set(msg.get('scanned', []))
-            builds = set(msg.get('builds', []))
-            capital = msg.get('capital', 'A1')
-            self.render_grid(scanned, builds, capital)
-        elif m_type == "GAME_OVER":
-            msg_str = f"GAME OVER [{msg.get('result')}]: {msg.get('message')}"
-            self.last_messages.append(msg_str)
-            print(f"\n=== {msg_str} ===")
-            self.running = False
-        elif m_type == "ERROR":
-            msg_str = f"[SERVER ERROR] {msg.get('error_message')}"
-            self.last_messages.append(msg_str)
-            print(f"\n{msg_str}")
-        elif m_type == "DROPPED_PLAYER":
-            msg_str = f"[WARNING] {msg.get('message')}"
-            self.last_messages.append(msg_str)
-            print(f"\n{msg_str}")
-        elif m_type == "RECONNECT_WAIT":
-            msg_str = f"[RECONNECT] {msg.get('message')}"
-            self.last_messages.append(msg_str)
-            print(f"\n{msg_str}")
+
+        with self.ui_lock:
+            if m_type == "LOBBY_WAIT":
+                print(f"\n{self.pal.wrap('[WOPR LOBBY]', Palette.BRIGHT_CYAN)} {msg.get('message')}")
+            elif m_type == "GAME_START":
+                self.role = msg.get("role")
+                self.faction = msg.get("faction", self.role)
+                print(f"\n{self.pal.wrap('[GAME START]', Palette.BRIGHT_GREEN)} Assigned Side: {self.faction} ({self.role})")
+            elif m_type == "YOUR_TURN":
+                self.my_turn = True
+                self.prompt_shown = False
+            elif m_type == "WAIT":
+                self.my_turn = False
+                self.prompt_shown = False
+                print(f"\n{self.pal.wrap('[WAIT]', Palette.DIM)} Opponent's turn. Monitoring NORAD radar...")
+            elif m_type == "ILLEGAL_MOVE":
+                msg_str = f"[ILLEGAL MOVE] {msg.get('reason')}"
+                self.private_events.append(msg_str)
+                print(f"\n{self.pal.wrap(msg_str, Palette.BRIGHT_RED)}")
+                self.my_turn = True
+                self.prompt_shown = False
+            elif m_type == "ALERT":
+                scope = msg.get("scope", "PUBLIC")
+                msg_str = f"{msg.get('message')}"
+                if scope == "PRIVATE":
+                    self.private_events.append(msg_str)
+                    print(f"\n{self.pal.wrap('*** CLASSIFIED INTEL ***', Palette.BRIGHT_YELLOW)} {msg_str}")
+                else:
+                    self.public_events.append(msg_str)
+                    print(f"\n{self.pal.wrap('*** NORAD ALERT ***', Palette.BRIGHT_RED)} {msg_str}")
+            elif m_type in ("STATE_UPDATE", "STATE_RESUME"):
+                if msg.get("role"):
+                    self.role = msg["role"]
+                if msg.get("faction"):
+                    self.faction = msg["faction"]
+                if msg.get("defcon") is not None:
+                    self.defcon = msg["defcon"]
+                if isinstance(msg.get("scores"), dict):
+                    self.scores = msg["scores"]
+                if isinstance(msg.get("casualties_millions"), dict):
+                    self.casualties = msg["casualties_millions"]
+                if isinstance(msg.get("arsenal"), dict):
+                    self.arsenal = msg["arsenal"]
+                if msg.get("turn_number") is not None:
+                    self.turn_number = msg["turn_number"]
+                self.subs = set(msg.get("subs", []))
+                self.sub_details = msg.get("sub_details", {})
+                self.craters = set(msg.get("craters", []))
+                self.secondary_targets = msg.get("secondary_targets", {})
+                self.incoming = msg.get("incoming", [])
+                self.trajectories = msg.get("trajectories", [])
+                if isinstance(msg.get("public_log"), list) and msg["public_log"]:
+                    self.public_events = list(msg["public_log"])
+                if isinstance(msg.get("private_log"), list):
+                    self.private_events = list(msg["private_log"])
+                if m_type == "STATE_RESUME" and msg.get("message"):
+                    self.private_events.append(f"[STATE_RESUME] {msg['message']}")
+                scanned = set(msg.get("scanned", []))
+                detections = set(msg.get("detections", []))
+                builds = set(msg.get("builds", []))
+                capital = msg.get("capital", "C6")
+                status = msg.get("status", "")
+                self.render_grid(scanned, builds, capital, status=status, detections_set=detections)
+            elif m_type == "GAME_OVER":
+                msg_str = f"GAME OVER [{msg.get('result')}]: {msg.get('message')}"
+                self.public_events.append(msg_str)
+                print(f"\n{self.pal.wrap('=== ' + msg_str + ' ===', Palette.BRIGHT_RED)}")
+                self.my_turn = False
+                self.running = False
+            elif m_type == "ERROR":
+                msg_str = f"[SERVER ERROR] {msg.get('error_message')}"
+                self.private_events.append(msg_str)
+                print(f"\n{self.pal.wrap(msg_str, Palette.BRIGHT_RED)}")
+                if self.role is None:
+                    self.running = False
+            elif m_type == "DROPPED_PLAYER":
+                msg_str = f"[WARNING] {msg.get('message')}"
+                self.public_events.append(msg_str)
+                print(f"\n{self.pal.wrap(msg_str, Palette.BRIGHT_YELLOW)}")
+                self.my_turn = False
+                self.prompt_shown = False
+            elif m_type == "RECONNECT_WAIT":
+                msg_str = f"[RECONNECT] {msg.get('message')}"
+                self.private_events.append(msg_str)
+                print(f"\n{self.pal.wrap(msg_str, Palette.BRIGHT_CYAN)}")
+
 
 if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description="Global Thermonuclear War Game Client")
+    parser = argparse.ArgumentParser(description="Global Thermonuclear War Game Client (WOPR)")
     parser.add_argument("-i", "--host", required=True, help="Server DNS hostname or IP")
     parser.add_argument("-p", "--port", type=int, required=True, help="Server port (1024-65535)")
-    parser.add_argument("-s", "--session", default="terminal_01", help="Session ID")
+    parser.add_argument(
+        "-s",
+        "--session",
+        default=None,
+        help="Unique session ID (required to reconnect to an interrupted game)",
+    )
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        help="Disable ANSI color codes for minimal terminals",
+    )
     args = parser.parse_args()
 
     if not (1024 <= args.port <= 65535):
@@ -308,10 +657,11 @@ if __name__ == "__main__":
 
     try:
         server_ip = socket.gethostbyname(args.host)
-    except socket.gaierror as e:
+    except socket.gaierror:
         print(f"[ERROR] Unable to resolve DNS hostname '{args.host}'.")
         print("Please check your Cisco router DNS configuration ('ip dns server' / 'ip host') or verify domain spelling.")
         sys.exit(1)
 
-    client = GameClient(host=server_ip, port=args.port, session_id=args.session)
+    use_color = (not args.no_color) and (os.environ.get("NO_COLOR") is None)
+    client = GameClient(host=server_ip, port=args.port, session_id=args.session, use_color=use_color)
     client.start()
