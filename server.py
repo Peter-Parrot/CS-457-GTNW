@@ -28,10 +28,11 @@ class GameServer:
         
         # Board and player state
         self.board = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        self.capital_coordinates = {"Player 1": "A1", "Player 2": "J10"}
+        self.capital_coordinates = {"Player 1": "C6", "Player 2": "C26"}
         self.destroyed_capitals = {"Player 1": False, "Player 2": False}
         self.player_scans = {"Player 1": set(), "Player 2": set()}
         self.player_builds = {"Player 1": set(), "Player 2": set()}
+        self.pending_missiles = [] # List of dicts: {"attacker": role, "target": coord, "turns_remaining": int}
 
     def start(self):
         server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -235,30 +236,33 @@ class GameServer:
 
     def execute_move(self, role, action, coordinate):
         timestamp = time.time()
-        opponent = "Player 2" if role == "Player 1" else "Player 1"
+        coordinate_upper = coordinate.upper()
         
         if action == "launch":
-            # Check if coordinate hits opponent capital
-            opp_capital = self.capital_coordinates[opponent]
-            alert_msg = f"WARNING: LAUNCH DETECTED AT {coordinate.upper()}. IMPACT IN 2 TURNS."
+            # Add to pending missiles queue with 2 turns countdown
+            self.pending_missiles.append({
+                "attacker": role,
+                "target": coordinate_upper,
+                "turns_remaining": 2
+            })
+            alert_msg = f"WARNING: LAUNCH DETECTED AT {coordinate_upper}. IMPACT IN 2 TURNS."
             broadcast_msg(self.player1_sock, self.player2_sock, {"type": "ALERT", "timestamp": timestamp, "message": alert_msg})
-            
-            if coordinate.upper() == opp_capital:
-                self.destroyed_capitals[opponent] = True
-                print(f"[*] CAPITAL DESTROYED for {opponent} at {coordinate.upper()}!")
 
         elif action == "scan":
-            self.player_scans[role].add(coordinate.upper())
-            alert_msg = f"{role} scanned sector {coordinate.upper()}. High radiation anomaly detected."
+            self.player_scans[role].add(coordinate_upper)
+            alert_msg = f"{role} scanned sector {coordinate_upper}. High radiation anomaly detected."
             broadcast_msg(self.player1_sock, self.player2_sock, {"type": "ALERT", "timestamp": timestamp, "message": alert_msg})
 
         elif action == "build abm":
-            self.player_builds[role].add(coordinate.upper())
-            alert_msg = f"{role} constructed Anti-Ballistic Missile defense at {coordinate.upper()}."
+            self.player_builds[role].add(coordinate_upper)
+            alert_msg = f"{role} constructed Anti-Ballistic Missile defense at {coordinate_upper}."
             broadcast_msg(self.player1_sock, self.player2_sock, {"type": "ALERT", "timestamp": timestamp, "message": alert_msg})
 
         # Update board representation
         self.board[0] = 1 if self.active_player == 1 else 2
+
+        # Process pending missiles (decrement countdowns and resolve impacts)
+        self.process_pending_missiles()
 
         # Check win/draw conditions
         p1_dead = self.destroyed_capitals["Player 1"]
@@ -278,7 +282,6 @@ class GameServer:
             return
         elif p1_dead or p2_dead:
             winner = "Player 2" if p1_dead else "Player 1"
-            loser = "Player 1" if p1_dead else "Player 2"
             
             self.broadcast_state()
             
@@ -305,6 +308,40 @@ class GameServer:
         # Switch turn
         self.active_player = 2 if self.active_player == 1 else 1
         self.start_turn()
+
+    def process_pending_missiles(self):
+        timestamp = time.time()
+        remaining_missiles = []
+
+        for m in self.pending_missiles:
+            m["turns_remaining"] -= 1
+            if m["turns_remaining"] <= 0:
+                # Missile impacts!
+                attacker = m["attacker"]
+                target = m["target"]
+                defender = "Player 2" if attacker == "Player 1" else "Player 1"
+                defender_capital = self.capital_coordinates[defender]
+
+                # Check if defender built ABM defense at target cell
+                if target in self.player_builds[defender]:
+                    alert_msg = f"INTERCEPTED! ABM defense at {target} intercepted incoming missile from {attacker}!"
+                    broadcast_msg(self.player1_sock, self.player2_sock, {"type": "ALERT", "timestamp": timestamp, "message": alert_msg})
+                    print(f"[*] Missile targeted at {target} intercepted by ABM defense!")
+                else:
+                    # Missile hits target!
+                    if target == defender_capital:
+                        self.destroyed_capitals[defender] = True
+                        alert_msg = f"IMPACT! DIRECT HIT ON CAPITAL CITY AT {target}! {defender} CAPITAL DESTROYED!"
+                        broadcast_msg(self.player1_sock, self.player2_sock, {"type": "ALERT", "timestamp": timestamp, "message": alert_msg})
+                        print(f"[*] CAPITAL DESTROYED for {defender} at {target}!")
+                    else:
+                        alert_msg = f"IMPACT! Missile from {attacker} detonated at {target}. Sector neutralized."
+                        broadcast_msg(self.player1_sock, self.player2_sock, {"type": "ALERT", "timestamp": timestamp, "message": alert_msg})
+                        print(f"[*] Missile impact at {target}.")
+            else:
+                remaining_missiles.append(m)
+
+        self.pending_missiles = remaining_missiles
 
     def send_state_to_player(self, sock, role, status):
         if not sock:
@@ -399,6 +436,7 @@ class GameServer:
         self.destroyed_capitals = {"Player 1": False, "Player 2": False}
         self.player_scans = {"Player 1": set(), "Player 2": set()}
         self.player_builds = {"Player 1": set(), "Player 2": set()}
+        self.pending_missiles = []
         print("[*] Game reset to LOBBY state.")
 
 def broadcast_msg(sock1, sock2, msg):

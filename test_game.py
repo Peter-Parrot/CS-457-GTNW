@@ -80,12 +80,12 @@ def test_full_game_flow():
     c1_msg = recv_msg(c1) # YOUR_TURN or STATE_UPDATE
     print(f"C1 message: {c1_msg}")
 
-    # Send move from Player 1 (launch at J10 - Player 2's capital)
+    # Send move from Player 1 (launch at C26 - Player 2's capital)
     send_msg(c1, {
         "type": "MOVE",
         "timestamp": time.time(),
         "action": "launch",
-        "coordinate": "J10"
+        "coordinate": "C26"
     })
 
     # Test abrupt disconnect and reconnection while game is running
@@ -101,6 +101,38 @@ def test_full_game_flow():
     reconnect_msg = recv_msg(c1_new)
     assert reconnect_msg["type"] == "RECONNECT_WAIT", f"Expected RECONNECT_WAIT, got {reconnect_msg}"
     print("Reconnection test after abrupt disconnect passed successfully!")
+
+    # Now verify the 2-turn missile impact and win condition.
+    # Player 1 launched at J10 on turn 1 (turns_remaining set to 2).
+    # End of turn 1 (P1's turn): turns_remaining becomes 1.
+    # Now it is Player 2's turn. Player 2 makes a move (e.g., scan A2).
+    send_msg(c2, {
+        "type": "MOVE",
+        "timestamp": time.time(),
+        "action": "scan",
+        "coordinate": "A2"
+    })
+
+    # End of turn 2 (P2's turn): turns_remaining becomes 0 -> Missile impacts J10 (Player 2 capital) -> Player 2 capital destroyed!
+    # Server sends ALERT, STATE_UPDATE, and GAME_OVER to both players.
+    messages_received = []
+    c1_new.settimeout(2.0)
+    try:
+        while True:
+            m = recv_msg(c1_new)
+            if m:
+                messages_received.append(m)
+                if m.get("type") == "GAME_OVER":
+                    break
+            else:
+                break
+    except Exception:
+        pass
+
+    game_over_msgs = [m for m in messages_received if m.get("type") == "GAME_OVER"]
+    assert len(game_over_msgs) > 0, "GAME_OVER message should be received after missile impact on turn 2"
+    assert game_over_msgs[0]["result"] == "Win", "Player 1 should win after destroying opponent capital"
+    print("2-turn missile delay and win condition test passed successfully!")
 
     print("Full game flow test steps executed successfully!")
 
