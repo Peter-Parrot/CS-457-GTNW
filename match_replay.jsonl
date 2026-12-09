@@ -17,3 +17,20 @@
 {"timestamp": 1796760645.3702168, "turn": 5, "defcon": 1, "event": "MOVE", "role": "Player 1", "action": "deploy sub", "coordinate": "O25", "from_coordinate": null}
 {"timestamp": 1796760645.3705118, "turn": 5, "defcon": 1, "event": "ALERT", "scope": "PRIVATE", "role": "Player 1", "message": "SSBN SUBMARINE DEPLOYED silently at O25 (2 SLBMs aboard)."}
 {"timestamp": 1796760645.370989, "turn": 5, "defcon": 1, "event": "ALERT", "scope": "PRIVATE", "role": "Player 2", "message": "SOSUS WARNING: Unidentified ballistic missile submarine departed port."}
+{"timestamp": 1796776374.6310751, "turn": 1, "defcon": 5, "event": "GAME_START", "player1_session": "player_1_terminal", "player2_session": "player_2_terminal", "factions": {"Player 1": "UNITED STATES (NORAD)", "Player 2": "SOVIET UNION (STRATEGIC ROCKET FORCES)"}}
+{"timestamp": 1796776374.6312773, "turn": 1, "defcon": 5, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ONLINE: GLOBAL THERMONUCLEAR WAR INITIATED. DEFCON 5."}
+{"timestamp": 1796776499.3747575, "turn": 1, "defcon": 5, "event": "DISCONNECT", "role": "Player 2", "status": "TEMPORARILY_DISCONNECTED"}
+{"timestamp": 1796790600.9847925, "turn": 1, "defcon": 5, "event": "GAME_START", "player1_session": "player_1_terminal", "player2_session": "player_2_terminal", "factions": {"Player 1": "UNITED STATES (NORAD)", "Player 2": "SOVIET UNION (STRATEGIC ROCKET FORCES)"}}
+{"timestamp": 1796790600.98496, "turn": 1, "defcon": 5, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ONLINE: GLOBAL THERMONUCLEAR WAR INITIATED. DEFCON 5."}
+{"timestamp": 1796790616.9758706, "turn": 1, "defcon": 5, "event": "MOVE", "role": "Player 1", "action": "scan", "coordinate": "F5", "from_coordinate": null}
+{"timestamp": 1796790616.976004, "turn": 1, "defcon": 4, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ESCALATION: GLOBAL READINESS ELEVATED TO DEFCON 4!"}
+{"timestamp": 1796790616.9761133, "turn": 1, "defcon": 4, "event": "ALERT", "scope": "PRIVATE", "role": "Player 1", "message": "RECON at F5 \u2014 Sector clear."}
+{"timestamp": 1796790616.976158, "turn": 1, "defcon": 4, "event": "ALERT", "scope": "PRIVATE", "role": "Player 2", "message": "NORAD INTEL: Foreign reconnaissance satellite passed over theater."}
+{"timestamp": 1796790624.0148735, "turn": 2, "defcon": 4, "event": "MOVE", "role": "Player 2", "action": "scan", "coordinate": "H7", "from_coordinate": null}
+{"timestamp": 1796790624.0150297, "turn": 2, "defcon": 4, "event": "ALERT", "scope": "PRIVATE", "role": "Player 2", "message": "RECON at H7 \u2014 Sector clear."}
+{"timestamp": 1796790624.0150974, "turn": 2, "defcon": 4, "event": "ALERT", "scope": "PRIVATE", "role": "Player 1", "message": "NORAD INTEL: Foreign reconnaissance satellite passed over theater."}
+{"timestamp": 1796790627.7497766, "turn": 3, "defcon": 4, "event": "DISCONNECT", "role": "Player 1", "status": "TEMPORARILY_DISCONNECTED"}
+{"timestamp": 1796790640.9743788, "turn": 3, "defcon": 4, "event": "DISCONNECT", "role": "Player 2", "status": "TEMPORARILY_DISCONNECTED"}
+{"timestamp": 1796790653.5251005, "turn": 1, "defcon": 5, "event": "GAME_START", "player1_session": "player_1_terminal", "player2_session": "player_2_terminal", "factions": {"Player 1": "UNITED STATES (NORAD)", "Player 2": "SOVIET UNION (STRATEGIC ROCKET FORCES)"}}
+{"timestamp": 1796790653.525251, "turn": 1, "defcon": 5, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ONLINE: GLOBAL THERMONUCLEAR WAR INITIATED. DEFCON 5."}
+{"timestamp": 1796790657.893263, "turn": 1, "defcon": 5, "event": "DISCONNECT", "role": "Player 2", "status": "TEMPORARILY_DISCONNECTED"}
