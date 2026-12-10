@@ -35,7 +35,9 @@ def spawn_in_terminal(cmd_list, workdir):
     shell_cmd = " ".join(shlex.quote(arg) for arg in cmd_list)
 
     if sys.platform == "darwin":
-        script = f'tell application "Terminal" to do script "cd {shlex.quote(workdir)} && {shell_cmd}"'
+        full_cmd = f"cd {shlex.quote(workdir)} && {shell_cmd}"
+        escaped_cmd = full_cmd.replace("\\", "\\\\").replace('"', '\\"')
+        script = f'tell application "Terminal" to do script "{escaped_cmd}"'
         subprocess.Popen(["osascript", "-e", script])
         return
 
@@ -53,40 +55,65 @@ def spawn_in_terminal(cmd_list, workdir):
 
 def main():
     parser = argparse.ArgumentParser(description="Launch Global Thermonuclear War Server and 2 Clients")
-    parser.add_argument("-p", "--port", type=int, default=5000, help="Server port (default: 5000)")
+    parser.add_argument("-p", "--port", type=int, default=5000, help="Server port 1024-65535 (default: 5000)")
     parser.add_argument("-g", "--grace", type=float, default=60.0, help="Reconnect grace period in seconds (default: 60)")
-    parser.add_argument("-i", "--host", default="127.0.0.1", help="Host for clients to connect to (default: 127.0.0.1)")
+    parser.add_argument("-i", "--host", default="127.0.0.1", help="Host/DNS name for clients to connect to (default: 127.0.0.1)")
+    parser.add_argument("-l", "--log", default="match_replay.jsonl", help="Path to JSONL replay log (default: match_replay.jsonl, empty to disable)")
+    parser.add_argument("--p1-session", default="player_1_terminal", help="Session ID for Player 1 (default: player_1_terminal)")
+    parser.add_argument("--p2-session", default="player_2_terminal", help="Session ID for Player 2 (default: player_2_terminal)")
+    parser.add_argument("--no-color", action="store_true", help="Pass --no-color to both clients")
     args = parser.parse_args()
 
-    workdir = os.path.dirname(os.path.abspath(__file__))
+    if not (1024 <= args.port <= 65535):
+        print(f"[ERROR] Invalid port {args.port}. Port must be in the range 1024-65535.")
+        sys.exit(1)
+
+    repo_root = os.path.dirname(os.path.abspath(__file__))
+    server_script = os.path.join("code", "server.py")
+    client_script = os.path.join("code", "client.py")
+
+    for rel_path in (server_script, client_script):
+        abs_path = os.path.join(repo_root, rel_path)
+        if not os.path.isfile(abs_path):
+            print(f"[ERROR] Required script not found: {abs_path}")
+            sys.exit(1)
+
     py_exec = sys.executable or "python3"
 
     check_diagnostics(args.port)
     print(f"[*] Launching Global Thermonuclear War Game Session on {args.host}:{args.port}...")
 
     # 1. Start Server
-    print(f"[*] Starting Server on port {args.port} (grace period: {int(args.grace)}s)...")
-    spawn_in_terminal([py_exec, "server.py", "-p", str(args.port), "-g", str(args.grace)], workdir)
+    server_cmd = [
+        py_exec,
+        server_script,
+        "-p", str(args.port),
+        "-g", str(args.grace),
+        "-l", args.log,
+    ]
+    print(f"[*] Starting Server on port {args.port} (grace: {int(args.grace)}s, log: {args.log or 'disabled'})...")
+    spawn_in_terminal(server_cmd, repo_root)
     time.sleep(1.0)
 
     # 2. Start Player 1 Client
-    print("[*] Starting Player 1 Client (session: player_1_terminal)...")
-    spawn_in_terminal(
-        [py_exec, "client.py", "-i", args.host, "-p", str(args.port), "-s", "player_1_terminal"],
-        workdir,
-    )
+    p1_cmd = [py_exec, client_script, "-i", args.host, "-p", str(args.port), "-s", args.p1_session]
+    if args.no_color:
+        p1_cmd.append("--no-color")
+    print(f"[*] Starting Player 1 Client (session: {args.p1_session})...")
+    spawn_in_terminal(p1_cmd, repo_root)
     time.sleep(1.0)
 
     # 3. Start Player 2 Client
-    print("[*] Starting Player 2 Client (session: player_2_terminal)...")
-    spawn_in_terminal(
-        [py_exec, "client.py", "-i", args.host, "-p", str(args.port), "-s", "player_2_terminal"],
-        workdir,
-    )
+    p2_cmd = [py_exec, client_script, "-i", args.host, "-p", str(args.port), "-s", args.p2_session]
+    if args.no_color:
+        p2_cmd.append("--no-color")
+    print(f"[*] Starting Player 2 Client (session: {args.p2_session})...")
+    spawn_in_terminal(p2_cmd, repo_root)
 
+    color_flag = " --no-color" if args.no_color else ""
     print("[*] All game processes initiated successfully!")
-    print(f"[*] Tip: To test stateful reconnect, press Ctrl+C in Player 1 and re-run:")
-    print(f"    python3 client.py -i {args.host} -p {args.port} -s player_1_terminal")
+    print("[*] Tip: To test stateful reconnect, press Ctrl+C in Player 1 and re-run:")
+    print(f"    python3 {client_script} -i {args.host} -p {args.port} -s {args.p1_session}{color_flag}")
 
 
 if __name__ == "__main__":

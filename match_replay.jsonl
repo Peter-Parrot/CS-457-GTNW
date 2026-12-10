@@ -34,3 +34,11 @@
 {"timestamp": 1796790653.5251005, "turn": 1, "defcon": 5, "event": "GAME_START", "player1_session": "player_1_terminal", "player2_session": "player_2_terminal", "factions": {"Player 1": "UNITED STATES (NORAD)", "Player 2": "SOVIET UNION (STRATEGIC ROCKET FORCES)"}}
 {"timestamp": 1796790653.525251, "turn": 1, "defcon": 5, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ONLINE: GLOBAL THERMONUCLEAR WAR INITIATED. DEFCON 5."}
 {"timestamp": 1796790657.893263, "turn": 1, "defcon": 5, "event": "DISCONNECT", "role": "Player 2", "status": "TEMPORARILY_DISCONNECTED"}
+{"timestamp": 1796874633.873802, "turn": 1, "defcon": 5, "event": "GAME_START", "player1_session": "player_1_terminal", "player2_session": "player_2_terminal", "factions": {"Player 1": "UNITED STATES (NORAD)", "Player 2": "SOVIET UNION (STRATEGIC ROCKET FORCES)"}}
+{"timestamp": 1796874633.874051, "turn": 1, "defcon": 5, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ONLINE: GLOBAL THERMONUCLEAR WAR INITIATED. DEFCON 5."}
+{"timestamp": 1796874640.753865, "turn": 1, "defcon": 5, "event": "DISCONNECT", "role": "Player 1", "status": "TEMPORARILY_DISCONNECTED"}
+{"timestamp": 1796874640.857615, "turn": 1, "defcon": 5, "event": "DISCONNECT", "role": "Player 2", "status": "TEMPORARILY_DISCONNECTED"}
+{"timestamp": 1796882499.7389069, "turn": 1, "defcon": 5, "event": "GAME_START", "player1_session": "player_1_terminal", "player2_session": "player_2_terminal", "factions": {"Player 1": "UNITED STATES (NORAD)", "Player 2": "SOVIET UNION (STRATEGIC ROCKET FORCES)"}}
+{"timestamp": 1796882499.739281, "turn": 1, "defcon": 5, "event": "ALERT", "scope": "PUBLIC", "message": "WOPR ONLINE: GLOBAL THERMONUCLEAR WAR INITIATED. DEFCON 5."}
+{"timestamp": 1796882506.62747, "turn": 1, "defcon": 5, "event": "DISCONNECT", "role": "Player 2", "status": "TEMPORARILY_DISCONNECTED"}
+{"timestamp": 1796882508.854264, "turn": 1, "defcon": 5, "event": "DISCONNECT", "role": "Player 1", "status": "TEMPORARILY_DISCONNECTED"}

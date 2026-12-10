@@ -1,8 +1,12 @@
+import os
+import sys
 import socket
 import json
 import struct
 import time
 import threading
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "code")))
 from server import GameServer
 
 
@@ -58,7 +62,7 @@ def test_full_game_flow():
         tmp.bind(("127.0.0.1", 0))
         port = tmp.getsockname()[1]
 
-    test_server = GameServer("127.0.0.1", port, grace_period=5.0)
+    test_server = GameServer("127.0.0.1", port, grace_period=5.0, replay_log="")
     t = threading.Thread(target=test_server.start, daemon=True)
     t.start()
     time.sleep(0.3)
@@ -80,8 +84,8 @@ def test_full_game_flow():
 
         c1_start = recv_until_type(c1, "YOUR_TURN")
         c2_start = recv_until_type(c2, "WAIT")
-        assert [m["type"] for m in c1_start] == ["GAME_START", "STATE_UPDATE", "YOUR_TURN"], c1_start
-        assert [m["type"] for m in c2_start] == ["GAME_START", "STATE_UPDATE", "WAIT"], c2_start
+        assert [m["type"] for m in c1_start] == ["GAME_START", "ALERT", "STATE_UPDATE", "YOUR_TURN"], c1_start
+        assert [m["type"] for m in c2_start] == ["GAME_START", "ALERT", "STATE_UPDATE", "WAIT"], c2_start
         print("[PASS] Lobby join and GAME_START handshake verified.")
 
         # 3. Turn 1: Player 1 launches at C26 (Player 2's capital, 2-turn countdown)
